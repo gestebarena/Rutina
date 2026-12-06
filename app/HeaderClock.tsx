@@ -2,13 +2,10 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { setNicoLocation } from "./actions";
+import { COMMON_TZS } from "@/lib/tz";
 
-// Ciudades donde puede estar Nico (por ahora estas tres).
-const CITIES = [
-  { value: "Europe/Madrid", label: "Madrid", code: "MAD" },
-  { value: "Europe/Helsinki", label: "Helsinki", code: "HEL" },
-  { value: "America/Los_Angeles", label: "Los Ángeles", code: "LAX" },
-];
+// Ciudades donde puede estar Nico: la lista canónica (incluye NY, LA, Madrid, etc.).
+const CITIES = COMMON_TZS;
 
 export default function HeaderClock({ nicoTz }: { nicoTz: string }) {
   const planTz = nicoTz;
@@ -49,7 +46,7 @@ export default function HeaderClock({ nicoTz }: { nicoTz: string }) {
           <div className="bg-white rounded-3xl p-6 w-full max-w-sm text-slate-800" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">¿Dónde está Nico?</h3>
             <p className="text-slate-500 text-sm mb-4">El plan no cambia (sigue anclado a Madrid). Solo se ajusta a qué hora local de donde está Nico corresponde cada toma.</p>
-            <div className="space-y-2">
+            <div className="space-y-2 max-h-[60vh] overflow-y-auto">
               {CITIES.map((c) => (
                 <button
                   key={c.value}

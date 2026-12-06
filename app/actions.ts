@@ -9,6 +9,7 @@ import { madridDay, addDays } from "@/lib/madrid";
 import { deriveRecurrence, slotLabels, isMaintenance, nextMaintDue } from "@/lib/recurrence";
 import { regenerateFuture, ensureGenerated, createMaintenanceNext, ensureMaintenanceRolling } from "@/lib/generate";
 import { presentationsMg } from "@/lib/stock";
+import { COMMON_TZS } from "@/lib/tz";
 
 function dayOf(takenTime: string | null, fallback: string): string {
   return takenTime && /^\d{4}-\d{2}-\d{2}/.test(takenTime) ? takenTime.slice(0, 10) : fallback;
@@ -56,7 +57,7 @@ async function adjustStock(itemId: string, delta: number): Promise<void> {
 export async function setNicoLocation(tz: string): Promise<void> {
   const session = await getSession();
   if (!session) redirect("/login");
-  const valid = ["Europe/Madrid", "Europe/Helsinki", "America/Los_Angeles"].includes(tz);
+  const valid = COMMON_TZS.some((t) => t.value === tz);
   if (!valid) return;
   await prisma.config.upsert({ where: { id: 1 }, update: { nicoTimezone: tz }, create: { id: 1, nicoTimezone: tz } });
   revalidatePath("/");
