@@ -6,7 +6,7 @@ import HeaderClock from "./HeaderClock";
 import { doseLevelForDay } from "@/lib/schedule";
 import { MEDALS } from "@/lib/stats";
 import { ensureGenerated } from "@/lib/generate";
-import { isMaintenance, maintInterval, nextMaintDue, maintMorningDefault } from "@/lib/recurrence";
+import { isMaintenance, maintInterval, nextMaintDue, firstMaintDue, maintMorningDefault } from "@/lib/recurrence";
 import { unitsPerDay, daysOfSupply, effectiveThreshold, unitLabel } from "@/lib/stock";
 import { convertWallTime, tzCode, tzLabel, wallTimeToMs } from "@/lib/tz";
 import { parseTaken } from "@/lib/taken";
@@ -227,8 +227,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
     const cadence = hasDates ? "según fechas del plan"
       : it.category === "WEEKLY" && wtarget != null ? `semanal (${DAYS[wtarget]})`
+      : it.category === "BIWEEKLY" && wtarget != null ? `cada 2 semanas (${DAYS[wtarget]})`
       : it.category === "THREE_WEEK" ? "objetivo L/X/V" : `cada ${iv} días`;
-    const nextDue = open?.dueDate ?? (last ? nextMaintDue(it, last) : today);
+    const nextDue = open?.dueDate ?? (last ? nextMaintDue(it, last) : firstMaintDue(it, today));
     const daysAgo = last ? dayDiff(last, today) : null;
     const overdue = nextDue < today;
     maintDetail.push({ itemId: it.id, occId: open?.id ?? null, name: it.name, dose: it.dose, frequency: it.frequency, interval: iv, lastTaken: last, daysAgo, nextDue, overdue });

@@ -1,7 +1,7 @@
 // Generación idempotente de occurrences. Nunca sobrescribe una fila existente
 // (el pasado y lo ya marcado quedan congelados). Sirve para el backfill y para el runtime.
 import { addDays } from "./madrid";
-import { ItemLike, isDueOn, isPeriodItem, isMaintenance, nextMaintDue, resolveDose, periodKeyFor, periodDueDate, plannedTimeFor } from "./recurrence";
+import { ItemLike, isDueOn, isPeriodItem, isMaintenance, nextMaintDue, firstMaintDue, resolveDose, periodKeyFor, periodDueDate, plannedTimeFor } from "./recurrence";
 
 type SlotRow = { id: string; label: string; time: string | null; active: boolean };
 type ItemWithSlots = ItemLike & { active: boolean; category: string; slots: SlotRow[] };
@@ -85,8 +85,9 @@ export async function ensureMaintenanceRolling(prisma: any, today: string) {
     const open = await prisma.doseOccurrence.count({ where: { itemId: it.id, status: { in: ["PENDING", "POSTPONED"] } } });
     if (open > 0) continue; // ya hay una próxima abierta
     const last = await lastResolvedDate(prisma, it.id);
-    let nextDue = last ? nextMaintDue(it, last) : today;
-    if (nextDue < today) nextDue = today; // si está vencido, toca hoy (no inventamos atrasos viejos)
+    let nextDue = last ? nextMaintDue(it, last) : firstMaintDue(it, today);
+    // Si quedó vencido, saltamos al próximo día válido >= hoy (respeta el día anclado; no inventamos atrasos).
+    if (nextDue < today) nextDue = firstMaintDue(it, today);
     // Saltar fechas que YA tienen una toma registrada (resuelta): si no, el upsert no crea nada
     // y el alimento queda "congelado" sin próxima toma abierta.
     let guard = 0;

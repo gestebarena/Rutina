@@ -43,27 +43,64 @@ export function maintInterval(item: { category: string; intervalDays?: number | 
   return 2; // 3x/semana y MAINTENANCE: ~cada 2 días
 }
 
-// Próxima fecha de un maintenance food a partir de `fromDate` (la última toma).
-// - Con FECHAS ESPECÍFICAS acordadas (p.ej. yema): la siguiente fecha de la lista (luego, semanal).
-// - 3x/semana → objetivo Lun/Mié/Vie: SIEMPRE +2 días, salvo el fin de semana (viernes → lunes = +3).
-//   Así, en ritmo da L/X/V (2/2/3); si se atrasa, los +2 mantienen ALTA la exposición y re-sincronizan solos.
-// - El resto → cada N días fijos.
-export function nextMaintDue(item: { category: string; intervalDays?: number | null; specificDates?: string | null; weekdays?: string | null }, fromDate: string): string {
+// Día `w` (0=dom..6=sáb) dentro de la semana cuyo lunes es `monday`.
+function dayInWeek(monday: string, w: number): string {
+  return addDays(monday, (w - 1 + 7) % 7); // lunes(1)→+0 ... sábado(6)→+5, domingo(0)→+6
+}
+
+type MaintSchedule = { category: string; intervalDays?: number | null; specificDates?: string | null; weekdays?: string | null };
+
+// ¿El item está anclado a un DÍA FIJO de la semana (semanal/quincenal con weekdays[0])?
+function anchorWeekday(item: MaintSchedule): number | null {
+  if (item.intervalDays && item.intervalDays > 0) return null;
+  if (item.category !== "WEEKLY" && item.category !== "BIWEEKLY") return null;
+  const t = (parseArr(item.weekdays) as number[])[0];
+  return typeof t === "number" ? t : null;
+}
+
+// Próxima fecha de un maintenance food a partir de `fromDate` (la última toma resuelta).
+// 1) FECHAS ESPECÍFICAS (esquemas escalonados: pulpo, cacahuete): la siguiente de la lista.
+// 2) DÍA FIJO DE LA SEMANA con ventana de período: la toma vive en su semana/quincena; si se
+//    cumple cualquier día de ese período, la siguiente cae el MISMO día del período siguiente.
+// 3) Legado 3x/semana (L/X/V). 4) Cada N días fijos.
+export function nextMaintDue(item: MaintSchedule, fromDate: string): string {
   const dates = (parseArr(item.specificDates) as string[]).filter((d) => typeof d === "string").sort();
-  if (dates.length > 0) {
-    const next = dates.find((d) => d > fromDate);
-    return next ?? addDays(fromDate, 7); // agotada la lista → semanal
+  const nextDate = dates.find((d) => d > fromDate);
+  if (nextDate) return nextDate;
+
+  const t = anchorWeekday(item);
+  if (t != null) {
+    if (item.category === "BIWEEKLY") {
+      const start = addDays(BIWEEK_EPOCH, biweekIndex(fromDate) * 14); // lunes de la quincena de fromDate
+      return dayInWeek(addDays(start, 14), t); // mismo día, quincena siguiente
+    }
+    return dayInWeek(addDays(mondayOf(fromDate), 7), t); // mismo día, semana siguiente
   }
-  // Semanal con DÍA OBJETIVO (p.ej. yema los sábados): en ritmo +7; si cayó otro día, +6 para
-  // ir corriéndolo hasta caer en el objetivo, y ahí vuelve a semanal (+7) desde la fecha real.
-  const target = (parseArr(item.weekdays) as number[])[0];
-  if (item.category === "WEEKLY" && target != null && !(item.intervalDays && item.intervalDays > 0)) {
-    return addDays(fromDate, weekdayOfDay(fromDate) === target ? 7 : 6);
-  }
-  if (item.category === "THREE_WEEK" && !(item.intervalDays && item.intervalDays > 0)) {
+
+  if (dates.length > 0) return addDays(fromDate, 7); // lista agotada y sin ancla → semanal
+  if (item.category === "THREE_WEEK") {
     return addDays(fromDate, weekdayOfDay(fromDate) === 5 ? 3 : 2); // viernes(5) → lunes; resto → +2
   }
   return addDays(fromDate, maintInterval(item));
+}
+
+// PRIMERA fecha (cuando no hay toma previa): primera fecha específica / primer día anclado >= hoy.
+export function firstMaintDue(item: MaintSchedule, today: string): string {
+  const dates = (parseArr(item.specificDates) as string[]).filter((d) => typeof d === "string").sort();
+  const f = dates.find((d) => d >= today);
+  if (f) return f;
+
+  const t = anchorWeekday(item);
+  if (t != null) {
+    if (item.category === "BIWEEKLY") {
+      const start = addDays(BIWEEK_EPOCH, biweekIndex(today) * 14);
+      const d = dayInWeek(start, t);
+      return d >= today ? d : dayInWeek(addDays(start, 14), t);
+    }
+    const d = dayInWeek(mondayOf(today), t);
+    return d >= today ? d : dayInWeek(addDays(mondayOf(today), 7), t);
+  }
+  return today;
 }
 
 // Deriva la recurrencia nueva a partir de los campos viejos (usado en el backfill).
