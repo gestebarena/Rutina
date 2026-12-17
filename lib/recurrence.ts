@@ -48,14 +48,28 @@ function dayInWeek(monday: string, w: number): string {
   return addDays(monday, (w - 1 + 7) % 7); // lunes(1)→+0 ... sábado(6)→+5, domingo(0)→+6
 }
 
-type MaintSchedule = { category: string; intervalDays?: number | null; specificDates?: string | null; weekdays?: string | null };
+type MaintSchedule = { category: string; recurrence?: string; intervalDays?: number | null; specificDates?: string | null; weekdays?: string | null };
 
 // ¿El item está anclado a un DÍA FIJO de la semana (semanal/quincenal con weekdays[0])?
-function anchorWeekday(item: MaintSchedule): number | null {
+export function anchorWeekday(item: MaintSchedule): number | null {
   if (item.intervalDays && item.intervalDays > 0) return null;
   if (item.category !== "WEEKLY" && item.category !== "BIWEEKLY") return null;
   const t = (parseArr(item.weekdays) as number[])[0];
   return typeof t === "number" ? t : null;
+}
+
+// ¿Todavía quedan fechas específicas futuras (esquema escalonado en curso, p.ej. pulpo diario)?
+export function hasFutureSpecificDates(item: MaintSchedule, today: string): boolean {
+  return (parseArr(item.specificDates) as string[]).some((d) => typeof d === "string" && d >= today);
+}
+
+// Día anclado DENTRO del período (semana/quincena) que contiene a `day`. null si no está anclado.
+// Puede ser anterior a `day` (p.ej. el sábado de esta semana ya pasó) = toma de este período aún pendiente.
+export function periodAnchorDay(item: MaintSchedule, day: string): string | null {
+  const t = anchorWeekday(item);
+  if (t == null) return null;
+  const start = periodBounds({ recurrence: item.recurrence ?? item.category }, day).start;
+  return dayInWeek(start, t);
 }
 
 // Próxima fecha de un maintenance food a partir de `fromDate` (la última toma resuelta).

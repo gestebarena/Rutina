@@ -1,7 +1,7 @@
 // Generación idempotente de occurrences. Nunca sobrescribe una fila existente
 // (el pasado y lo ya marcado quedan congelados). Sirve para el backfill y para el runtime.
 import { addDays } from "./madrid";
-import { ItemLike, isDueOn, isPeriodItem, isMaintenance, nextMaintDue, firstMaintDue, resolveDose, periodKeyFor, periodDueDate, plannedTimeFor } from "./recurrence";
+import { ItemLike, isDueOn, isPeriodItem, isMaintenance, nextMaintDue, firstMaintDue, anchorWeekday, hasFutureSpecificDates, periodAnchorDay, resolveDose, periodKeyFor, periodDueDate, plannedTimeFor } from "./recurrence";
 
 type SlotRow = { id: string; label: string; time: string | null; active: boolean };
 type ItemWithSlots = ItemLike & { active: boolean; category: string; slots: SlotRow[] };
@@ -66,36 +66,60 @@ async function lastResolvedDate(prisma: any, itemId: string): Promise<string | n
   return best;
 }
 
-// Crea la PRÓXIMA toma rodante de un maintenance food (dueDate concreta). Idempotente por (item, slot, periodKey=dueDate).
-export async function createMaintenanceNext(prisma: any, item: { id: string; dose: string }, dueDate: string) {
+// Crea la PRÓXIMA toma rodante de un maintenance food. Idempotente por (item, slot, periodKey).
+// periodKey: para días anclados usamos la clave de PERÍODO (semana/quincena) para que una toma
+// por período sea única; para diario/escalonado usamos la fecha.
+export async function createMaintenanceNext(prisma: any, item: { id: string; dose: string }, dueDate: string, periodKey?: string) {
   const slot = await prisma.itemSlot.findFirst({ where: { itemId: item.id, active: true }, orderBy: { sortOrder: "asc" } });
   if (!slot) return;
+  const pk = periodKey ?? dueDate;
   await prisma.doseOccurrence.upsert({
-    where: { itemId_slotId_periodKey: { itemId: item.id, slotId: slot.id, periodKey: dueDate } },
+    where: { itemId_slotId_periodKey: { itemId: item.id, slotId: slot.id, periodKey: pk } },
     update: {},
-    create: { itemId: item.id, slotId: slot.id, periodKey: dueDate, dueDate, plannedTime: null, plannedDose: item.dose, status: "PENDING" },
+    create: { itemId: item.id, slotId: slot.id, periodKey: pk, dueDate, plannedTime: null, plannedDose: item.dose, status: "PENDING" },
   });
 }
 
-// Asegura que cada maintenance food tenga UNA "próxima toma" abierta (rodante desde la última).
+// Fecha real en que se resolvió una occurrence (toma): el día de takenTime si existe, si no la dueDate.
+function resolvedDay(o: { takenTime: string | null; dueDate: string }): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(o.takenTime || "") ? (o.takenTime as string).slice(0, 10) : o.dueDate;
+}
+
+// Asegura que cada maintenance food tenga UNA "próxima toma" abierta.
 export async function ensureMaintenanceRolling(prisma: any, today: string) {
   const items = await prisma.item.findMany({ where: { active: true } });
   for (const it of items) {
     if (!isMaintenance(it)) continue;
     const open = await prisma.doseOccurrence.count({ where: { itemId: it.id, status: { in: ["PENDING", "POSTPONED"] } } });
     if (open > 0) continue; // ya hay una próxima abierta
-    const last = await lastResolvedDate(prisma, it.id);
-    let nextDue = last ? nextMaintDue(it, last) : firstMaintDue(it, today);
-    // Si quedó vencido, saltamos al próximo día válido >= hoy (respeta el día anclado; no inventamos atrasos).
-    if (nextDue < today) nextDue = firstMaintDue(it, today);
-    // Saltar fechas que YA tienen una toma registrada (resuelta): si no, el upsert no crea nada
-    // y el alimento queda "congelado" sin próxima toma abierta.
-    let guard = 0;
-    while (guard++ < 90 && (await prisma.doseOccurrence.findFirst({ where: { itemId: it.id, periodKey: nextDue }, select: { id: true } }))) {
-      nextDue = nextMaintDue(it, nextDue);
-      if (nextDue < today) nextDue = today;
+
+    const anchored = anchorWeekday(it) != null && !hasFutureSpecificDates(it, today);
+    if (anchored) {
+      // DÍA FIJO (semanal/quincenal) anclado a la SEMANA REAL: la próxima es el día anclado del
+      // primer período (desde hoy) SIN toma registrada, juzgando el período por la FECHA REAL de
+      // la toma (no por el "slot" que podía haberse adelantado). Evita que las tomas tempranas
+      // o dobles "banquen" semanas futuras.
+      const resolved = await prisma.doseOccurrence.findMany({
+        where: { itemId: it.id, status: { in: ["TAKEN", "SKIPPED"] } },
+        select: { takenTime: true, dueDate: true },
+      });
+      const filled = new Set<string>(resolved.map((r: any) => periodKeyFor(it, resolvedDay(r))));
+      let due = periodAnchorDay(it, today) as string; // día anclado del período en curso (puede estar vencido)
+      let guard = 0;
+      while (guard++ < 70 && filled.has(periodKeyFor(it, due))) due = nextMaintDue(it, due);
+      await createMaintenanceNext(prisma, it, due, periodKeyFor(it, due));
+    } else {
+      // Diario / fase escalonada (fechas específicas) / no anclado: rodante por fecha.
+      const last = await lastResolvedDate(prisma, it.id);
+      let nextDue = last ? nextMaintDue(it, last) : firstMaintDue(it, today);
+      if (nextDue < today) nextDue = firstMaintDue(it, today);
+      let guard = 0;
+      while (guard++ < 90 && (await prisma.doseOccurrence.findFirst({ where: { itemId: it.id, periodKey: nextDue }, select: { id: true } }))) {
+        nextDue = nextMaintDue(it, nextDue);
+        if (nextDue < today) nextDue = today;
+      }
+      await createMaintenanceNext(prisma, it, nextDue);
     }
-    await createMaintenanceNext(prisma, it, nextDue);
   }
 }
 
